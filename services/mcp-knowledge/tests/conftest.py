@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -27,15 +28,15 @@ def manifest() -> dict[str, Any]:
 
 @pytest.fixture(scope="session")
 def db() -> psycopg.Connection:
-    """A plain connection for ground truth. Skips the test if the seeded DB isn't reachable."""
+    """Connects as the table owner (EVAL_DB_*), so expected results are never RLS-filtered."""
     try:
         s = get_settings()
         conn = psycopg.connect(
             host=s.db_host,
             port=s.db_port,
             dbname=s.db_name,
-            user=s.db_user,
-            password=s.db_password.get_secret_value(),
+            user=os.environ["EVAL_DB_USER"],
+            password=os.environ["EVAL_DB_PASSWORD"],
             connect_timeout=3,
             autocommit=True,
         )

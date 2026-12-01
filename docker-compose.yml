@@ -6,6 +6,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-northstar}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-northstar}
+      # Passwords for the per-server roles created by data/init/02-roles.sh (row-level security).
+      MCP_CRM_DB_PASSWORD: ${CRM_DB_PASSWORD:?Set CRM_DB_PASSWORD in .env}
+      MCP_FINANCE_DB_PASSWORD: ${FIN_DB_PASSWORD:?Set FIN_DB_PASSWORD in .env}
+      MCP_EMAIL_DB_PASSWORD: ${EMAIL_DB_PASSWORD:?Set EMAIL_DB_PASSWORD in .env}
+      MCP_KNOWLEDGE_DB_PASSWORD: ${KNOW_DB_PASSWORD:?Set KNOW_DB_PASSWORD in .env}
     ports:
       - "${POSTGRES_PORT:-5433}:5432"
     volumes:
@@ -106,6 +111,23 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+
+  # Chunk and embed documents. Runs as the table owner (it writes); the Knowledge server itself
+  # only gets read access. Run after every reseed:
+  #   docker compose run --rm knowledge-ingest
+  knowledge-ingest:
+    profiles: ["tools"]
+    image: northstar/mcp-knowledge:dev
+    command: ["python", "-m", "mcp_knowledge.ingest"]
+    environment:
+      KNOW_DB_HOST: postgres
+      KNOW_DB_PORT: 5432
+      KNOW_DB_NAME: ${POSTGRES_DB:-northstar}
+      KNOW_DB_USER: ${POSTGRES_USER:-northstar}
+      KNOW_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2

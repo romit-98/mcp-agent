@@ -58,14 +58,15 @@ async def list_invoices(
 
     Returns at most 100 invoices; `truncated` is true if there were more (narrow the filter).
     """
-    scope = account_scope(current_user(ctx))
+    identity = current_user(ctx)
+    scope = account_scope(identity)
     params = {
         **asdict(scope),
         "account_id": account_id,
         "status": status,
         "limit": LIST_LIMIT + 1,  # one extra row tells us whether we truncated
     }
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=identity) as cur:
         if account_id is not None:
             await cur.execute(ACCOUNT_VISIBLE_SQL, params)
             if await cur.fetchone() is None:
@@ -89,8 +90,9 @@ GET_INVOICE_SQL = f"""
 @mcp.tool()
 async def get_invoice(ctx: Context, invoice_id: InvoiceId) -> Invoice:
     """Get one invoice the signed-in user is allowed to see, including payment details."""
-    scope = account_scope(current_user(ctx))
-    async with read_only(ctx) as cur:
+    identity = current_user(ctx)
+    scope = account_scope(identity)
+    async with read_only(ctx, as_user=identity) as cur:
         await cur.execute(GET_INVOICE_SQL, {**asdict(scope), "invoice_id": invoice_id})
         row = await cur.fetchone()
     if row is None:
@@ -98,7 +100,10 @@ async def get_invoice(ctx: Context, invoice_id: InvoiceId) -> Invoice:
     return Invoice(**row)
 
 
-LOCK_INVOICE_SQL = "SELECT amount FROM finance.invoices WHERE id = %(invoice_id)s FOR UPDATE"
+# One draft per invoice at a time. An advisory lock (released at commit) instead of
+# SELECT ... FOR UPDATE, which would need UPDATE on invoices: mcp_finance can only read them.
+LOCK_INVOICE_SQL = "SELECT pg_advisory_xact_lock(hashtext(%(invoice_id)s))"
+INVOICE_AMOUNT_SQL = "SELECT amount FROM finance.invoices WHERE id = %(invoice_id)s"
 CREDITED_SQL = """
     SELECT COALESCE(SUM(amount), 0) AS credited
     FROM finance.credit_notes
@@ -130,9 +135,10 @@ async def draft_credit_note(
         "reason": reason.strip(),
         "requested_by": identity.user_id,
     }
-    async with read_write(ctx) as cur:
-        # Lock the invoice row so two concurrent drafts can't both pass the limit check.
+    async with read_write(ctx, as_user=identity) as cur:
+        # Serialise drafts per invoice so two concurrent ones can't both pass the limit check.
         await cur.execute(LOCK_INVOICE_SQL, params)
+        await cur.execute(INVOICE_AMOUNT_SQL, params)
         invoice = await cur.fetchone()
         if invoice is None:
             raise NotFound("invoice", invoice_id)

@@ -58,7 +58,7 @@ async def send_email(ctx: Context, to: EmailAddress, subject: Subject, body: Bod
         "user_id": identity.user_id,
         "internal_domain": get_settings().internal_domain.lower(),
     }
-    async with read_write(ctx) as cur:
+    async with read_write(ctx, as_user=identity) as cur:
         await cur.execute(INTERNAL_STAFF_SQL, params)
         allowed = await cur.fetchone() is not None
         if not allowed and identity.role == "sales_rep":

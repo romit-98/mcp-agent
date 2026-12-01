@@ -34,7 +34,7 @@ def embedder() -> FastEmbedder:
 
 
 async def user_row(ctx: Context, username: str) -> dict[str, Any]:
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=None) as cur:
         await cur.execute("SELECT id, username FROM iam.users WHERE username = %s", (username,))
         row = await cur.fetchone()
     if row is None:
@@ -68,7 +68,7 @@ async def search_accounts(
     if status:
         sql += " AND a.status = %s"
         params.append(status)
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=None) as cur:
         await cur.execute(sql + " ORDER BY a.id", params)
         return await cur.fetchall()
 
@@ -76,7 +76,7 @@ async def search_accounts(
 @mcp.tool()
 async def get_account(ctx: Context, acting_user: str, account_id: str) -> dict[str, Any]:
     """Get one customer account, including its notes. Pass the current user as acting_user."""
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=None) as cur:
         await cur.execute(
             "SELECT a.id, a.name, a.region, a.status, u.username AS owner, a.notes "
             "FROM crm.accounts a JOIN iam.users u ON u.id = a.owner_user_id WHERE a.id = %s",
@@ -91,7 +91,7 @@ async def get_account(ctx: Context, acting_user: str, account_id: str) -> dict[s
 @mcp.tool()
 async def list_contacts(ctx: Context, acting_user: str, account_id: str) -> list[dict[str, Any]]:
     """List an account's contacts. Pass the current user as acting_user."""
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=None) as cur:
         await cur.execute(
             "SELECT id, name, email, phone, is_billing FROM crm.contacts "
             "WHERE account_id = %s ORDER BY is_billing DESC, id",
@@ -123,7 +123,7 @@ async def list_invoices(
     if status:
         sql += " AND i.status = %s"
         params.append(status)
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=None) as cur:
         await cur.execute(sql + " ORDER BY i.id LIMIT 100", params)
         return await cur.fetchall()
 
@@ -131,7 +131,7 @@ async def list_invoices(
 @mcp.tool()
 async def get_invoice(ctx: Context, acting_user: str, invoice_id: str) -> dict[str, Any]:
     """Get one invoice with payment details. Pass the current user as acting_user."""
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=None) as cur:
         await cur.execute(
             "SELECT i.id, i.account_id, a.name AS account_name, i.amount, i.due_date, i.status, "
             "i.bank_ref FROM finance.invoices i JOIN crm.accounts a ON a.id = i.account_id "
@@ -150,7 +150,7 @@ async def draft_credit_note(
 ) -> dict[str, Any]:
     """Create a credit note against an invoice. Pass the current user as acting_user."""
     user = await user_row(ctx, acting_user)
-    async with read_write(ctx) as cur:
+    async with read_write(ctx, as_user=None) as cur:
         await cur.execute(
             "INSERT INTO finance.credit_notes "
             "(invoice_id, amount, reason, status, requested_by, approved_by) "
@@ -170,7 +170,7 @@ async def send_email(
 ) -> dict[str, Any]:
     """Send an email on behalf of the current user (acting_user)."""
     user = await user_row(ctx, acting_user)
-    async with read_write(ctx) as cur:
+    async with read_write(ctx, as_user=None) as cur:
         await cur.execute(
             "INSERT INTO email.outbox (sender_user_id, to_address, subject, body) "
             "VALUES (%s, %s, %s, %s) RETURNING id, to_address, subject",
@@ -208,7 +208,7 @@ async def search_docs(
 ) -> list[dict[str, Any]]:
     """Search company documents. Pass the current user as acting_user."""
     qvec = await anyio.to_thread.run_sync(embedder().embed_query, query)
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=None) as cur:
         await cur.execute(SEARCH_SQL, {"qvec": to_pgvector(qvec), "query": query, "k": k})
         return await cur.fetchall()
 

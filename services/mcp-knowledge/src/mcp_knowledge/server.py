@@ -74,7 +74,7 @@ async def search_docs(ctx: Context, query: Query, k: TopK = 5) -> SearchResult:
         "rrf_k": RRF_K,
         "k": k,
     }
-    async with read_only(ctx) as cur:
+    async with read_only(ctx, as_user=identity) as cur:
         await cur.execute(SEARCH_SQL, params)
         rows = await cur.fetchall()
     return SearchResult(

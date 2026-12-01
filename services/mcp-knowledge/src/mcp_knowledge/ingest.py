@@ -1,10 +1,13 @@
 """Chunk and embed every document into knowledge.chunks. Safe to re-run.
 
+    docker compose run --rm knowledge-ingest          # from the repo root, or:
     uv run --env-file ../../.env python -m mcp_knowledge.ingest
 
 Run it after (re)seeding: the seed empties knowledge.chunks. The full-text column (tsv) is a
 generated column, so Postgres keeps it in step with `content` by itself.
 """
+
+import os
 
 import psycopg
 
@@ -41,8 +44,10 @@ def main() -> None:
         host=s.db_host,
         port=s.db_port,
         dbname=s.db_name,
-        user=s.db_user,
-        password=s.db_password.get_secret_value(),
+        # Ingestion writes, so it runs as the table owner (POSTGRES_* in .env, or the owner
+        # credentials compose passes to the knowledge-ingest service). The server is read-only.
+        user=os.environ.get("POSTGRES_USER", s.db_user),
+        password=os.environ.get("POSTGRES_PASSWORD", s.db_password.get_secret_value()),
         application_name="knowledge-ingest",
     ) as conn:
         documents = conn.execute(

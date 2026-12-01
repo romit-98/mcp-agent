@@ -10,6 +10,7 @@ from psycopg import AsyncCursor
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from northstar_common.identity import Identity
 from northstar_common.settings import ServiceSettings
 
 
@@ -57,18 +58,37 @@ def pool_from(ctx: Context) -> AsyncConnectionPool:
     return state.pool
 
 
+SET_IDENTITY_SQL = "SELECT set_config('app.user_id', %s, true), set_config('app.role', %s, true)"
+
+
+async def _as(cur: AsyncCursor[DictRow], as_user: Identity | None) -> None:
+    """Tell Postgres who this transaction is for; row-level security filters on it.
+
+    `true` makes the settings transaction-local (SET LOCAL), so they can't leak to the next
+    request that borrows this pooled connection.
+    """
+    if as_user is not None:
+        await cur.execute(SET_IDENTITY_SQL, (str(as_user.user_id), as_user.role))
+
+
 @asynccontextmanager
-async def read_only(ctx: Context) -> AsyncIterator[AsyncCursor[DictRow]]:
-    """A cursor in a READ ONLY transaction: read tools can't write, even with a bug."""
+async def read_only(
+    ctx: Context, *, as_user: Identity | None
+) -> AsyncIterator[AsyncCursor[DictRow]]:
+    """A READ ONLY transaction for this user: can't write, and RLS sees only their rows."""
     async with pool_from(ctx).connection() as conn, conn.transaction():
         await conn.execute("SET TRANSACTION READ ONLY")
         async with conn.cursor(row_factory=dict_row) as cur:
+            await _as(cur, as_user)
             yield cur
 
 
 @asynccontextmanager
-async def read_write(ctx: Context) -> AsyncIterator[AsyncCursor[DictRow]]:
-    """A cursor in one transaction: commits if the block succeeds, rolls back if it raises."""
+async def read_write(
+    ctx: Context, *, as_user: Identity | None
+) -> AsyncIterator[AsyncCursor[DictRow]]:
+    """One transaction for this user: commits if the block succeeds, rolls back if it raises."""
     async with pool_from(ctx).connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
+            await _as(cur, as_user)
             yield cur
