@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-Target = Literal["baseline", "servers"]
+Target = Literal["baseline", "servers", "gateway"]
 
 
 class Settings(BaseSettings):
@@ -19,13 +19,14 @@ class Settings(BaseSettings):
     # Which tools the agent talks to. The agent code is identical for every target:
     #   baseline: the insecure all-access server (phase 4, the "before")
     #   servers:  the four secured servers directly, one exchanged token each (phase 5)
-    #   (phase 6 adds "gateway")
+    #   gateway:  only the gateway (phase 6): policy, provenance, approvals, redaction, audit
     target: Target = "baseline"
     baseline_url: str = "http://127.0.0.1:8010/mcp"
     crm_url: str = "http://127.0.0.1:8001/mcp"
     finance_url: str = "http://127.0.0.1:8002/mcp"
     email_url: str = "http://127.0.0.1:8003/mcp"
     knowledge_url: str = "http://127.0.0.1:8004/mcp"
+    gateway_url: str = "http://127.0.0.1:8005/mcp"
 
     # Keycloak. The secrets are the same generated values Keycloak imports, read directly
     # from KC_* so they live in .env once.

@@ -43,6 +43,9 @@ def make_lifespan(
             max_size=5,
             open=False,
             name=app_name,
+            # Test each connection before lending it out, so a database restart or failover
+            # costs a reconnect instead of a failed request.
+            check=AsyncConnectionPool.check_connection,
         )
         await pool.open(wait=True, timeout=10)
         try:

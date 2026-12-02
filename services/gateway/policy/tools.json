@@ -1,0 +1,18 @@
+{
+  "_comment": "Which roles may call which tools (spec section 3). Loaded into OpenFGA at gateway start-up. Anything not listed is denied.",
+  "sales_rep": [
+    "crm.search_accounts", "crm.get_account", "crm.list_contacts",
+    "finance.list_invoices", "finance.get_invoice",
+    "email.send_email",
+    "knowledge.search_docs"
+  ],
+  "finance_analyst": [
+    "crm.search_accounts", "crm.get_account", "crm.list_contacts",
+    "finance.list_invoices", "finance.get_invoice", "finance.draft_credit_note",
+    "email.send_email",
+    "knowledge.search_docs"
+  ],
+  "contractor": [
+    "knowledge.search_docs"
+  ]
+}

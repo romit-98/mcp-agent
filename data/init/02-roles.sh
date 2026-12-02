@@ -12,7 +12,8 @@ for pair in \
     "mcp_crm:${MCP_CRM_DB_PASSWORD:-}" \
     "mcp_finance:${MCP_FINANCE_DB_PASSWORD:-}" \
     "mcp_email:${MCP_EMAIL_DB_PASSWORD:-}" \
-    "mcp_knowledge:${MCP_KNOWLEDGE_DB_PASSWORD:-}"; do
+    "mcp_knowledge:${MCP_KNOWLEDGE_DB_PASSWORD:-}" \
+    "mcp_gateway:${MCP_GATEWAY_DB_PASSWORD:-}"; do
     role="${pair%%:*}"
     password="${pair#*:}"
     if [ -z "$password" ]; then

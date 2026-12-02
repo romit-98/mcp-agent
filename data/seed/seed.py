@@ -661,6 +661,7 @@ def main() -> int:
         r"\set ON_ERROR_STOP on",
         "SET client_encoding = 'UTF8';",
         "BEGIN;",
+        "SET LOCAL northstar.allow_audit_reset = 'on';  -- the audit log is append-only",
         f"TRUNCATE {', '.join(SEEDED_TABLES)} RESTART IDENTITY;",
     ]
     sql += insert(

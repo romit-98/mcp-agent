@@ -11,6 +11,7 @@ services:
       MCP_FINANCE_DB_PASSWORD: ${FIN_DB_PASSWORD:?Set FIN_DB_PASSWORD in .env}
       MCP_EMAIL_DB_PASSWORD: ${EMAIL_DB_PASSWORD:?Set EMAIL_DB_PASSWORD in .env}
       MCP_KNOWLEDGE_DB_PASSWORD: ${KNOW_DB_PASSWORD:?Set KNOW_DB_PASSWORD in .env}
+      MCP_GATEWAY_DB_PASSWORD: ${GW_DB_PASSWORD:?Set GW_DB_PASSWORD in .env}
     ports:
       - "${POSTGRES_PORT:-5433}:5432"
     volumes:
@@ -163,6 +164,46 @@ services:
       timeout: 5s
       retries: 30
       start_period: 30s
+    restart: unless-stopped
+
+  openfga:
+    image: openfga/openfga:v1.23.0
+    container_name: northstar-openfga
+    command: ["run", "--playground-enabled=false"]  # in-memory store; the gateway loads the policy
+    ports:
+      - "127.0.0.1:8280:8080"
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    image: northstar/gateway:dev
+    container_name: northstar-gateway
+    environment:
+      GW_DB_HOST: postgres
+      GW_DB_PORT: 5432
+      GW_DB_NAME: ${POSTGRES_DB:-northstar}
+      GW_DB_USER: ${GW_DB_USER:?Set GW_DB_USER in .env}
+      GW_DB_PASSWORD: ${GW_DB_PASSWORD:?Set GW_DB_PASSWORD in .env}
+      GW_OIDC_ISSUER: http://localhost:8180/realms/northstar
+      GW_OIDC_JWKS_URL: http://keycloak:8080/realms/northstar/protocol/openid-connect/certs
+      GW_KEYCLOAK_TOKEN_URL: http://keycloak:8080/realms/northstar/protocol/openid-connect/token
+      KC_GATEWAY_CLIENT_SECRET: ${KC_GATEWAY_CLIENT_SECRET:?Set KC_GATEWAY_CLIENT_SECRET in .env}
+      GW_CRM_URL: http://mcp-crm:8001/mcp
+      GW_FINANCE_URL: http://mcp-finance:8002/mcp
+      GW_EMAIL_URL: http://mcp-email:8003/mcp
+      GW_KNOWLEDGE_URL: http://mcp-knowledge:8004/mcp
+      GW_OPENFGA_URL: http://openfga:8080
+    ports:
+      - "127.0.0.1:${GW_HOST_PORT:-8005}:8005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      openfga:
+        condition: service_started
     restart: unless-stopped
 
   # INSECURE BASELINE (phase 4): no access control by design. Only started on request:

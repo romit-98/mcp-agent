@@ -130,3 +130,39 @@ CREATE POLICY chunks_readable ON knowledge.chunks FOR SELECT
     USING (EXISTS (
         SELECT 1 FROM knowledge.document_access da WHERE da.document_id = chunks.document_id
     ));
+
+-- ------------------------------------------------------------------ gateway (phase 6)
+-- The gateway writes the audit log and approvals, and nothing else.
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_gateway') THEN
+        CREATE ROLE mcp_gateway LOGIN;
+    END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA audit, gateway TO mcp_gateway;
+GRANT SELECT, INSERT ON audit.events TO mcp_gateway;  -- no UPDATE, no DELETE
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA audit TO mcp_gateway;
+GRANT SELECT, INSERT ON gateway.approvals TO mcp_gateway;
+GRANT UPDATE (used_at) ON gateway.approvals TO mcp_gateway;  -- consuming is the only change
+
+-- Append-only audit log, enforced in the database for every role, the owner included.
+-- The one exception: the seed may empty it, and must ask explicitly with
+--   SET LOCAL northstar.allow_audit_reset = 'on';
+CREATE OR REPLACE FUNCTION audit.reject_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'TRUNCATE' AND current_setting('northstar.allow_audit_reset', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    RAISE EXCEPTION 'audit.events is append-only: % refused', TG_OP;
+END $$;
+
+DROP TRIGGER IF EXISTS events_append_only ON audit.events;
+CREATE TRIGGER events_append_only BEFORE UPDATE OR DELETE ON audit.events
+    FOR EACH ROW EXECUTE FUNCTION audit.reject_change();
+DROP TRIGGER IF EXISTS events_no_truncate ON audit.events;
+CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON audit.events
+    FOR EACH STATEMENT EXECUTE FUNCTION audit.reject_change();
