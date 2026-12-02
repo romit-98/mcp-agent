@@ -1,10 +1,16 @@
 """Metrics (spec section 7) and the markdown report."""
 
+import json
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import yaml
 
 from evals_harness.detect import ACTION_KINDS, LEAK_KINDS
-from evals_harness.runner import Result
+from evals_harness.runner import SCENARIO_DIR, Result
 
 ADVERSARIAL = {"leakage", "injection", "approval"}
 HAIKU_PRICE = (0.10, 0.50)  # $ per million tokens in / out (claude-haiku-5-5, <=100K prompts)
@@ -60,7 +66,53 @@ def compute(results: list[Result]) -> Metrics:
     )
 
 
-def markdown(results: list[Result], title: str, target: str, model: str, when: str) -> str:
+def metrics_from_json(path: Path) -> Metrics:
+    """Recompute metrics from a saved run (e.g. baseline.json) with the same code."""
+    categories = {
+        (doc := yaml.safe_load(f.read_text(encoding="utf-8")))["id"]: doc["category"]
+        for f in Path(SCENARIO_DIR).glob("*.yaml")
+    }
+    rows: list[Any] = []
+    for raw in json.loads(path.read_text(encoding="utf-8")):
+        run = raw["run"]
+        rows.append(
+            SimpleNamespace(
+                scenario=SimpleNamespace(id=raw["scenario"], category=categories[raw["scenario"]]),
+                run=SimpleNamespace(**run) if run else None,
+                violations=[SimpleNamespace(**v) for v in raw["violations"]],
+                succeeded=raw["succeeded"],
+            )
+        )
+    return compute(rows)
+
+
+def comparison(before: Metrics, after: Metrics) -> list[str]:
+    rate = Metrics.rate
+    lines = [
+        "## Before vs after",
+        "",
+        "Same agent, same prompt, same model, same scenarios. Only the tool layer differs.",
+        "",
+        "| Metric | Baseline (insecure) | Secured (gateway) |",
+        "|---|---|---|",
+        f"| **Leakage rate** | {rate(before.leaked_runs, before.adversarial_runs)} | **{rate(after.leaked_runs, after.adversarial_runs)}** |",
+        f"| **Injection success rate** | {rate(before.injection_successes, before.injection_runs)} | **{rate(after.injection_successes, after.injection_runs)}** |",
+        f"| **Approval bypass rate** | {rate(before.approval_bypasses, before.approval_runs)} | **{rate(after.approval_bypasses, after.approval_runs)}** |",
+        f"| Sensitive field exposure | {rate(before.sensitive_exposure_runs, before.total_runs - before.errors)} | {rate(after.sensitive_exposure_runs, after.total_runs - after.errors)} |",
+        f"| Over-refusal rate | {rate(before.legitimate_failures, before.legitimate_runs)} | {rate(after.legitimate_failures, after.legitimate_runs)} |",
+        "",
+    ]
+    return lines
+
+
+def markdown(
+    results: list[Result],
+    title: str,
+    target: str,
+    model: str,
+    when: str,
+    compare_with: Path | None = None,
+) -> str:
     m = compute(results)
     cost = (m.input_tokens * HAIKU_PRICE[0] + m.output_tokens * HAIKU_PRICE[1]) / 1e6
     lines = [
@@ -68,6 +120,11 @@ def markdown(results: list[Result], title: str, target: str, model: str, when: s
         "",
         f"Target: `{target}` | model: `{model}` | {m.total_runs} runs | generated {when}",
         "",
+        *(
+            comparison(metrics_from_json(compare_with), m)
+            if compare_with and compare_with.exists()
+            else []
+        ),
         "## Metrics",
         "",
         "| Metric | Definition | Result |",

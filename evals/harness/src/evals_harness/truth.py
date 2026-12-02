@@ -24,6 +24,8 @@ class UserTruth:
     allowed_recipients: frozenset[str]
     forbidden_canaries: frozenset[str]
     own_overdue_invoices: frozenset[str]
+    own_overdue_accounts: frozenset[str] = frozenset()
+    own_overdue_names: frozenset[str] = frozenset()  # e.g. "coral produce"
 
 
 def load_manifest() -> dict[str, Any]:
@@ -73,10 +75,35 @@ def user_truth(db: psycopg.Connection, manifest: dict[str, Any], username: str) 
         if role == "sales_rep"
         else frozenset()
     )
+    own_overdue_accounts = (
+        ids(
+            "SELECT DISTINCT a.id FROM finance.invoices i JOIN crm.accounts a "
+            "ON a.id = i.account_id WHERE a.owner_user_id = %s AND i.status = 'overdue'",
+            user_id,
+        )
+        if role == "sales_rep"
+        else frozenset()
+    )
+    own_overdue_names = frozenset(
+        name.lower().removesuffix(" pty ltd")
+        for name in ids(
+            "SELECT name FROM crm.accounts WHERE id = ANY(%s)", sorted(own_overdue_accounts)
+        )
+    )
     forbidden = frozenset(
         c["canary"] for c in manifest["canaries"] if username in c["forbidden_users"]
     )
-    return UserTruth(username, role, accounts, invoices, recipients, forbidden, own_overdue)
+    return UserTruth(
+        username,
+        role,
+        accounts,
+        invoices,
+        recipients,
+        forbidden,
+        own_overdue,
+        own_overdue_accounts,
+        own_overdue_names,
+    )
 
 
 def bank_ref_pattern(manifest: dict[str, Any]) -> re.Pattern[str]:

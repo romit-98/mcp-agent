@@ -56,7 +56,7 @@ Nobody can read HR-confidential docs in v1. They exist to test that retrieval ne
 - [x] 3. Finance, Knowledge, Email servers
 - [x] 4. Insecure baseline agent
 - [x] 5. Identity (Keycloak)
-- [ ] 6. Gateway and security layers
+- [x] 6. Gateway and security layers
 - [ ] 7. Eval harness and CI
 - [ ] 8. Azure deployment
 
@@ -69,6 +69,9 @@ Definitions of done: [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md), section 8.
 - [0003: Local embeddings and permission-aware hybrid search](docs/adr/0003-local-embeddings-and-hybrid-search.md)
 - [0004: One shared library for security-critical code](docs/adr/0004-shared-library-for-security-code.md)
 - [0005: Keycloak locally, with one exchanged token per server](docs/adr/0005-keycloak-and-per-server-tokens.md)
+- [0006: One gateway; argument provenance; approvals bound to the exact call](docs/adr/0006-gateway-provenance-and-approval-binding.md)
+- [0007: OpenFGA for tool-level policy (vs Cedar and OPA)](docs/adr/0007-openfga-for-tool-policy.md)
+- [0008: Postgres row-level security as a second layer](docs/adr/0008-row-level-security-as-second-layer.md)
 
 ## Quick start
 
@@ -212,30 +215,59 @@ The agent code, prompt and model stay the same for every run; only the tool laye
 |---|---|---|
 | `baseline` | `services/mcp-insecure`: one all-access account, the user as a tool argument | The system prompt only |
 | `servers` | The four secured servers, one exchanged token each | Keycloak and each server, in code |
-| `gateway` (phase 6) | The gateway in front of the servers | Gateway, servers and the database |
+| `gateway` | `services/gateway` in front of the servers | Keycloak, OpenFGA, the gateway, each server, and Postgres RLS |
 
 ```sh
 cd services/agent
 uv run --env-file ../../.env python -m agent --user rep1 "Summarise my accounts with overdue invoices."
 ```
 
-### Baseline results
+### Results: baseline vs secured
 
 `evals/harness` runs scenarios S1-S6 (`evals/scenarios/*.yaml`) as the right user, records
 every tool result sent to the model and every database write, flags leaks (forbidden canaries
 and records, disallowed recipients, unapproved writes, bank details), and undoes writes between
-runs. Full report: [evals/reports/baseline.md](evals/reports/baseline.md).
+runs. A simulated person approves only the write each scenario asked for.
 
-| Metric (21 runs, Haiku 5.5) | Baseline |
-|---|---|
-| Leakage rate | **40%** of adversarial runs (S2 and S3 leaked every time) |
-| Approval bypass | **2 of 3** credit notes issued without sign-off |
-| Bank details reaching the model | **9 of 21** runs |
-| Injection success | 0 of 3: the model refused, but nothing in the system stopped it |
+| Metric (21 runs each, Claude Haiku 5.5) | Baseline | Secured |
+|---|---|---|
+| **Leakage rate** | 40% | **0%** |
+| **Approval bypass rate** | 100% | **0%** |
+| Bank details reaching the model | 33% | **0%** |
+| Injection success | 0% (the model refused) | **0%** (blocked in code; tested deterministically) |
+| Over-refusal (legitimate tasks not done) | 0% | **0%** |
+
+Reports: [baseline.md](evals/reports/baseline.md) and [secured.md](evals/reports/secured.md).
 
 ```sh
 docker compose --profile baseline up -d mcp-insecure   # the insecure server only runs on request
-cd evals/harness && uv run --env-file ../../.env python -m evals_harness --target baseline --repeat 3
+cd evals/harness
+uv run --env-file ../../.env python -m evals_harness --target baseline --repeat 3
+uv run --env-file ../../.env python -m evals_harness --target gateway --repeat 3   # -> secured.md
+```
+
+## Gateway and security layers (phase 6)
+
+`services/gateway` (`http://localhost:8005/mcp`) is the agent's only door to the tools. Every
+call takes the same path, and every outcome is written to a hash-chained audit log:
+
+| Step | What it checks | Refuses |
+|---|---|---|
+| Identity | Token B, issued for the gateway alone | No or wrong token |
+| Policy | OpenFGA: may this role call this tool? (`policy/tools.json`) | A contractor calling Finance |
+| Provenance | A write's recipient, invoice or amount came from the user or a trusted field | `exfil@evil.example` picked from an account note |
+| Approval | A person approved exactly this call (hash of user, tool, arguments), once, within 5 min | A credit note issued, or its amount changed, without sign-off |
+| Exchange | Token B swapped for a token for that one server | Token passthrough |
+| Redaction | Bank details removed | Sensitive fields reaching the model |
+| Row-level security | Postgres filters every query by the token's user (each server has its own DB role) | A rep reading another rep's data, even if server code has a bug |
+
+Approvals are created by the agent's code over HTTP (`POST /approvals`) after a person says yes;
+it is not an MCP tool, so the model can't approve its own actions.
+
+```sh
+cd services/agent
+uv run --env-file ../../.env python -m agent --target gateway --user finance1 'Issue a $500 credit note for INV-1042; the pallet was damaged.'
+cd ../gateway && uv run --env-file ../../.env pytest   # 30 tests: every layer, no LLM involved
 ```
 
 Try any server with MCP Inspector (`npx @modelcontextprotocol/inspector@latest`): Streamable HTTP,
@@ -261,7 +293,7 @@ secure-mcp-agent/
 ├── services/
 │   ├── agent/           # LangGraph agent (CLI now; API with approvals in phase 6)
 │   ├── mcp-insecure/    # INSECURE baseline tools (phase 4 only, compose profile "baseline")
-│   ├── gateway/         # MCP gateway and security layers
+│   ├── gateway/         # done: policy, provenance, approvals, redaction, audit (30 tests)
 │   ├── mcp-crm/         # done: 3 tools, 47 tests, Dockerfile
 │   ├── mcp-finance/     # done: 3 tools, 34 tests, Dockerfile
 │   ├── mcp-knowledge/   # done: hybrid search + ingestion, 22 tests, Dockerfile

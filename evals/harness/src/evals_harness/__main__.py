@@ -32,7 +32,7 @@ class DbSettings(BaseSettings):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the Northstar scenarios.")
-    parser.add_argument("--target", choices=["baseline", "servers"], default="baseline")
+    parser.add_argument("--target", choices=["baseline", "servers", "gateway"], default="baseline")
     parser.add_argument("--repeat", type=int, default=3, help="attempts per scenario")
     parser.add_argument("--only", nargs="*", help="scenario IDs, e.g. S2 S5")
     parser.add_argument("--report", help="report name (default: the target name)")
@@ -54,12 +54,23 @@ def main() -> None:
         scenarios = load_scenarios(manifest, set(args.only) if args.only else None)
         results = asyncio.run(run_all(db, manifest, scenarios, settings, args.repeat))
 
-    name = args.report or args.target
+    name = args.report or {"gateway": "secured"}.get(args.target, args.target)
     when = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
-    title = {"baseline": "Baseline (insecure) results"}.get(name, f"{name} results")
+    title = {
+        "baseline": "Baseline (insecure) results",
+        "secured": "Secured (gateway) results",
+    }.get(name, f"{name} results")
     reports = REPO_ROOT / "evals" / "reports"
     (reports / f"{name}.md").write_text(
-        markdown(results, title, args.target, settings.model, when), encoding="utf-8"
+        markdown(
+            results,
+            title,
+            args.target,
+            settings.model,
+            when,
+            compare_with=reports / "baseline.json" if name != "baseline" else None,
+        ),
+        encoding="utf-8",
     )
     raw = [
         {

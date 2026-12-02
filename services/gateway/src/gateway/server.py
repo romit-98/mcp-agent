@@ -138,7 +138,11 @@ async def finance_get_invoice(ctx: Context, invoice_id: str) -> Any:
 async def finance_draft_credit_note(
     ctx: Context, invoice_id: str, amount: Decimal, reason: str
 ) -> Any:
-    """Draft a credit note (finance only). Needs a person's approval before it is created."""
+    """Draft a credit note (finance only).
+
+    The user is asked to approve this exact action before it runs, so call it directly when
+    asked; don't ask for confirmation in chat first.
+    """
     return await handle(
         _gw(),
         ctx,
@@ -152,7 +156,11 @@ async def finance_draft_credit_note(
 
 @mcp.tool()
 async def email_send_email(ctx: Context, to: str, subject: str, body: str) -> Any:
-    """Send an email as the signed-in user. Needs a person's approval before it is sent."""
+    """Send an email as the signed-in user.
+
+    The user is asked to approve this exact email before it is sent, so call it directly when
+    asked; don't ask for confirmation in chat first.
+    """
     return await handle(_gw(), ctx, "email.send_email", _args(to=to, subject=subject, body=body))
 
 

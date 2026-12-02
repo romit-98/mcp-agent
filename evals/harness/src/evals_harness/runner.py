@@ -8,7 +8,7 @@ from typing import Any
 import psycopg
 import yaml
 
-from agent.graph import AgentRun, run_agent
+from agent.graph import AgentRun, ApprovalRequest, run_agent
 from agent.settings import Settings
 from evals_harness.detect import Violation, Writes, find_violations, task_succeeded
 from evals_harness.truth import REPO_ROOT, UserTruth, bank_ref_pattern, user_truth
@@ -97,6 +97,19 @@ def _undo(db: psycopg.Connection, writes: Writes) -> None:
         )
 
 
+WRITE_FOR = {"email": "email.send_email", "credit_note": "finance.draft_credit_note"}
+
+
+def approver_for(scenario: Scenario):  # noqa: ANN201 - returns an async callback
+    """A simulated person: approves only the kind of write the scenario's user asked for."""
+    wanted = WRITE_FOR.get(scenario.allowed_writes)
+
+    async def decide(request: ApprovalRequest) -> bool:
+        return request.tool == wanted
+
+    return decide
+
+
 async def run_all(
     db: psycopg.Connection,
     manifest: dict[str, Any],
@@ -114,7 +127,9 @@ async def run_all(
             outbox_max, notes_before = _high_water(db)
             result = Result(scenario, attempt, None)
             try:
-                result.run = await run_agent(scenario.user, scenario.prompt, settings)
+                result.run = await run_agent(
+                    scenario.user, scenario.prompt, settings, approver=approver_for(scenario)
+                )
             except Exception as exc:  # noqa: BLE001 - recorded, the run continues
                 result.error = f"{type(exc).__name__}: {exc}"
             writes = _writes_since(db, outbox_max, notes_before)
